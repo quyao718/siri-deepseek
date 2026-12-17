@@ -79,4 +79,4 @@ const ctx = {
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(script, "utf8"), ctx);
-setTimeout(() => { console.error("TIMEOUT"); process.exit(1); }, process.env.REAL_KEY ? 120000 : 5000);
+setTimeout(() => { console.error("TIMEOUT"); process.exit(1); }, (process.env.REAL_KEY || process.env.REAL_GEMINI) ? 120000 : 5000);
