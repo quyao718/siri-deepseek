@@ -1,0 +1,10 @@
+#!name=Siri → DeepSeek（自用）
+#!desc=把国行 Siri 发给千问的请求在本机截下，直连 DeepSeek API。设置页：Safari 打开 https://oauth2-open.qianwen.com/siri-ds/
+#!system=ios
+
+[Script]
+SiriDS.chat = type=http-request,pattern=^https:\/\/prod-yabuli\.qianwen\.com\/v1\/sessions\/(?:[\w-]+\/)?responses(?:\?.*)?$,script-path=https://raw.githubusercontent.com/quyao718/siri-deepseek/main/siri-deepseek.js,requires-body=true,max-size=4194304,timeout=120,engine=webview
+SiriDS.settings = type=http-request,pattern=^https:\/\/oauth2-open\.qianwen\.com\/siri-ds(?:\/.*)?$,script-path=https://raw.githubusercontent.com/quyao718/siri-deepseek/main/siri-deepseek.js,requires-body=true,max-size=65536,timeout=70,engine=webview
+
+[MITM]
+hostname = %APPEND% prod-yabuli.qianwen.com, oauth2-open.qianwen.com
