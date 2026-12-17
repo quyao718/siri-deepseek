@@ -10,7 +10,9 @@ const DEFAULTS = {
   baseURL: "https://api.deepseek.com/v1",
   timeout: 60,
   system: "",
+  webSearch: true,
 };
+const WEB_TOOLS = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }];
 const QWEN_CHAT_MODEL = "qwenapp-apple-tqa";
 const QWEN_VISION_MODEL = "qwenapp-apple-vqa-siri";
 const CONTINUE_URL = "https://chat.deepseek.com";
@@ -90,10 +92,10 @@ function localTime() {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 星期${w} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 const CHAT_SYS = [
-  "你是 iPhone 上的 Siri 背后的助手。回答会显示在 Siri 卡片里，也可能被朗读。",
+  "你是 DeepSeek 的大模型，现在通过 iPhone 上的 Siri 回答用户。用户问你是谁、是什么模型时，如实说你是 DeepSeek。回答会显示在 Siri 卡片里，也可能被朗读。",
   "先给结论，简洁口语化，通常不超过 150 字；用户要求详细时再展开。",
   "用纯文本，不用 Markdown 标题、加粗和表格，不用 emoji。",
-  "不知道实时信息（天气、新闻、股价）时直说，不要编。",
+  "问到新闻、天气、价格、比分等实时信息时，用联网搜索查了再答；搜不到就直说，不要编。不要在回答里贴网址。",
 ].join("\n");
 const VISION_SYS = "用户用 iPhone 相机拍了一张照片。说清楚图里是什么，再给一两条有用的信息。简洁、纯文本、不用 Markdown。";
 const COMPOSE_SYS = [
@@ -103,7 +105,20 @@ const COMPOSE_SYS = [
 ].join("\n");
 
 // ---------- 调 DeepSeek ----------
-function callDeepSeek(cfg, system, messages) {
+// 联网搜索只有 deepseek-flash 支持；上游不认工具时自动退回不联网再问一次
+async function callDeepSeek(cfg, system, messages, { web = false } = {}) {
+  const useWeb = web && cfg.webSearch !== false && /^deepseek-flash$/i.test(cfg.model);
+  if (!useWeb) return callOnce(cfg, system, messages, null);
+  try {
+    return await callOnce(cfg, system, messages, WEB_TOOLS);
+  } catch (e) {
+    if (/连不上|超时|timeout/i.test(e.message)) throw e;
+    console.log(`联网搜索失败，改为不联网：${e.message}`);
+    return callOnce(cfg, system, messages, null);
+  }
+}
+
+function callOnce(cfg, system, messages, tools) {
   return new Promise((resolve, reject) => {
     const body = {
       model: cfg.model,
@@ -112,6 +127,7 @@ function callDeepSeek(cfg, system, messages) {
       thinking: { type: "disabled" },
       max_tokens: 2048,
     };
+    if (tools) body.tools = tools;
     $httpClient.post(
       {
         url: cfg.baseURL.replace(/\/+$/, "") + "/chat/completions",
@@ -205,13 +221,14 @@ input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:1px so
 button{margin-top:18px;padding:12px;width:100%;font-size:16px;border:0;border-radius:6px;background:#222;color:#fff}
 .msg{padding:10px;background:#e8f0e6;border-radius:6px;margin-top:12px;white-space:pre-wrap}</style>
 <h1>Siri → DeepSeek</h1>
-<div>当前密钥：${esc(masked)}　模型：${esc(c.model)}</div>
+<div>当前密钥：${esc(masked)}　模型：${esc(c.model)}　联网：${c.webSearch !== false ? "开" : "关"}</div>
 ${msg ? `<div class="msg">${esc(msg)}</div>` : ""}
 <form method="POST" action="/siri-ds/save">
 <label>DeepSeek API Key（留空则不改）</label><input name="key" autocomplete="off" placeholder="sk-...">
 <label>模型</label><input name="model" value="${esc(c.model)}">
 <label>最长等待（秒，10–110）</label><input name="timeout" inputmode="numeric" value="${esc(c.timeout)}">
 <label>附加提示词（可空）</label><input name="system" value="${esc(c.system)}">
+<label style="display:flex;align-items:center;gap:10px;color:#222;font-size:16px"><input type="checkbox" name="webSearch" value="1" style="width:22px;height:22px" ${c.webSearch !== false ? "checked" : ""}>Siri 对话联网搜索（只有 deepseek-flash 支持）</label>
 <button>保存</button></form>
 <form method="POST" action="/siri-ds/test"><button style="background:#555">测试连接</button></form>
 </html>`;
@@ -234,6 +251,7 @@ async function handleSettings(url, method, body) {
     const t = parseInt(f.timeout, 10);
     if (t >= 10 && t <= 110) c.timeout = t;
     c.system = (f.system || "").trim();
+    c.webSearch = f.webSearch === "1";
     return html(settingsPage(saveConfig(c) ? "已保存" : "保存失败"));
   }
   if (/\/siri-ds\/test/.test(url) && method === "POST") {
@@ -280,7 +298,7 @@ async function main() {
   } else {
     const sys = parsed.feature === "compose" ? COMPOSE_SYS : parsed.feature === "vision" ? VISION_SYS : CHAT_SYS;
     try {
-      text = await callDeepSeek(cfg, sys, parsed.messages);
+      text = await callDeepSeek(cfg, sys, parsed.messages, { web: parsed.feature === "chat" });
       ok = true;
     } catch (e) {
       text = `请求失败\n模型：DeepSeek · ${cfg.model}\n原因：${e.message}`;

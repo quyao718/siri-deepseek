@@ -2,7 +2,7 @@
 
 自己写的单文件脚本，没有第三方代码在手机上跑。只做一件事：小火箭把 Siri 发给千问的请求截下来，改问 DeepSeek，再按千问的格式把答案还给 Siri。
 
-- `siri-deepseek.js`：脚本本体，约 300 行。支持 Siri 对话、写作工具「撰写」和视觉智能三个入口，追问时带上前文（只存本机，保留 1 小时）。不支持画图和联网搜索。
+- `siri-deepseek.js`：脚本本体，约 300 行。支持 Siri 对话、写作工具「撰写」和视觉智能三个入口，追问时带上前文（只存本机，保留 1 小时）。Siri 对话默认联网搜索（deepseek-flash 才有，设置页可关）。不支持画图。
 - `siri-deepseek.sgmodule`：小火箭模块。只解密两个千问域名，不碰千问的图片域名。
 - `test/harness.js`：在电脑上模拟小火箭和假的 DeepSeek 跑脚本，用法是 `node test/harness.js siri-deepseek.js chat|followup|compose|vision`。
 

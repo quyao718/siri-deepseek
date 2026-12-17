@@ -7,7 +7,7 @@ const scenarios = {
   chat: {
     url: "https://prod-yabuli.qianwen.com/v1/sessions/responses",
     headers: { "User-Agent": "Siri/1.0" },
-    body: { input: [{ type: "message", message: { role: "user", content: [{ type: "input_text", text: "嘿Siri，问千问今天适合吃什么" }] } }] },
+    body: { input: [{ type: "message", message: { role: "user", content: [{ type: "input_text", text: process.env.ASK || "嘿Siri，问千问今天适合吃什么" }] } }] },
   },
   followup: {
     url: "https://prod-yabuli.qianwen.com/v1/sessions/sess_abc/responses",
@@ -46,6 +46,12 @@ const ctx = {
   $notification: { post: () => {} },
   $httpClient: {
     post: (opt, cb) => {
+      if (process.env.REAL_KEY) {
+        calls.push({ url: opt.url, body: JSON.parse(opt.body) });
+        const h = { ...opt.headers, Authorization: `Bearer ${process.env.REAL_KEY}` };
+        fetch(opt.url, { method: "POST", headers: h, body: opt.body }).then(async (r) => cb(null, { status: r.status }, await r.text()), (e) => cb(String(e)));
+        return;
+      }
       calls.push({ url: opt.url, body: JSON.parse(opt.body) });
       setTimeout(() => cb(null, { status: 200, statusCode: 200, headers: {} },
         JSON.stringify({ choices: [{ message: { role: "assistant", content: fakeAnswer } }], usage: {} })), 5);
@@ -53,7 +59,7 @@ const ctx = {
     get: (opt, cb) => cb("no get in test"),
   },
   $done: (r) => {
-    const out = { request_to_deepseek: calls.map((c) => ({ url: c.url, model: c.body.model, messages: c.body.messages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.slice(0, 80) : m.content })) })), response: r?.response ? { status: r.response.status, headers: r.response.headers, body: r.response.body } : r };
+    const out = { request_to_deepseek: calls.map((c) => ({ url: c.url, model: c.body.model, tools: c.body.tools, messages: c.body.messages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.slice(0, 80) : m.content })) })), response: r?.response ? { status: r.response.status, headers: r.response.headers, body: r.response.body } : r };
     if (SF) fs.writeFileSync(SF, JSON.stringify(store));
     process.stdout.write(JSON.stringify(out, null, 1));
     process.exit(0);
@@ -62,4 +68,4 @@ const ctx = {
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(script, "utf8"), ctx);
-setTimeout(() => { console.error("TIMEOUT"); process.exit(1); }, 5000);
+setTimeout(() => { console.error("TIMEOUT"); process.exit(1); }, process.env.REAL_KEY ? 120000 : 5000);
