@@ -74,7 +74,7 @@ https://raw.githubusercontent.com/quyao718/siri-deepseek/main/siri-deepseek.sgmo
 
 ## 文件
 
-- `siri-deepseek.js`：脚本本体（约 400 行）。
+- `siri-deepseek.js`：脚本本体（约 520 行）。
 - `siri-deepseek.sgmodule`：小火箭模块。
 - `test/harness.js`：在电脑上模拟小火箭跑脚本：`node test/harness.js siri-deepseek.js chat|followup|compose|vision`。设环境变量 `REAL_KEY`（DeepSeek）或 `REAL_GEMINI`（Gemini）可调真接口，`ASK` 改问题。
 
