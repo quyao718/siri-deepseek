@@ -1,5 +1,5 @@
 #!name=Siri → DeepSeek（自用）
-#!desc=把国行 Siri 发给千问的请求在本机截下，直连 DeepSeek API。设置页：Safari 打开 https://oauth2-open.qianwen.com/siri-ds/
+#!desc=把国行 Siri 发给千问的请求在本机截下，改问 DeepSeek 或 Gemini。设置页：Safari 打开 https://oauth2-open.qianwen.com/siri-ds/
 #!system=ios
 
 [Script]
