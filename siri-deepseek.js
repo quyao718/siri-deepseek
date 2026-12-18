@@ -1,4 +1,4 @@
-// Siri（国行千问扩展）→ 直连 DeepSeek / Gemini API
+// Siri（国行千问扩展）→ 直连 DeepSeek / Gemini / Claude / ChatGPT（或任意 OpenAI 格式接口）
 // 运行环境：小火箭 / Surge / Loon 的 http-request 脚本
 // 密钥不写在本文件里，存在手机本地 $persistentStore，用设置页填写：
 //   https://oauth2-open.qianwen.com/siri-ds/   （小火箭连着时用 Safari 打开）
@@ -11,14 +11,22 @@ const DEFAULTS = {
   timeout: 60,
   system: "",
   webSearch: true,
-  provider: "deepseek", // deepseek | gemini
+  provider: "deepseek", // deepseek | gemini | claude | openai
   geminiKey: "",
   geminiModel: "gemini-flash-latest",
+  claudeKey: "",
+  claudeModel: "claude-opus-5-5",
+  openaiKey: "",
+  openaiModel: "gpt-5-mini",
+  openaiBase: "https://api.openai.com/v1",
+  openaiName: "ChatGPT",
 };
-const PROVIDER_LABEL = { deepseek: "DeepSeek", gemini: "Gemini" };
-const providerOf = (c) => (c.provider === "gemini" ? "gemini" : "deepseek");
-const keyOf = (c) => (providerOf(c) === "gemini" ? c.geminiKey : c.key);
-const modelOf = (c) => (providerOf(c) === "gemini" ? c.geminiModel : c.model);
+const PROVIDERS = ["deepseek", "gemini", "claude", "openai"];
+const PROVIDER_LABEL = { deepseek: "DeepSeek", gemini: "Gemini", claude: "Claude", openai: "ChatGPT / 通用接口" };
+const providerOf = (c) => (PROVIDERS.includes(c.provider) ? c.provider : "deepseek");
+const keyOf = (c) => ({ deepseek: c.key, gemini: c.geminiKey, claude: c.claudeKey, openai: c.openaiKey }[providerOf(c)]);
+const modelOf = (c) => ({ deepseek: c.model, gemini: c.geminiModel, claude: c.claudeModel, openai: c.openaiModel }[providerOf(c)]);
+const nameOf = (c) => (providerOf(c) === "openai" ? c.openaiName || "通用接口" : PROVIDER_LABEL[providerOf(c)]);
 const mask = (k) => (k ? `${k.slice(0, 5)}…${k.slice(-4)}` : "未填写");
 const WEB_TOOLS = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }];
 const QWEN_CHAT_MODEL = "qwenapp-apple-tqa";
@@ -99,9 +107,10 @@ function localTime() {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 星期${w} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
-const IDENTITY = { deepseek: "DeepSeek（深度求索）", gemini: "Google 的 Gemini" };
-const chatSys = (p) => [
-  `你是 ${IDENTITY[p]} 大模型，现在通过 iPhone 上的 Siri 回答用户。用户问你是谁、是什么模型时，如实说你是 ${IDENTITY[p]}。回答会显示在 Siri 卡片里，也可能被朗读。`,
+const IDENTITY = { deepseek: "DeepSeek（深度求索）", gemini: "Google 的 Gemini", claude: "Anthropic 的 Claude" };
+const identityOf = (c) => (providerOf(c) === "openai" ? nameOf(c) : IDENTITY[providerOf(c)]);
+const chatSys = (c) => [
+  `你是 ${identityOf(c)} 大模型，现在通过 iPhone 上的 Siri 回答用户。用户问你是谁、是什么模型时，如实说你是 ${identityOf(c)}。回答会显示在 Siri 卡片里，也可能被朗读。`,
   "先给结论，简洁口语化，通常不超过 150 字；用户要求详细时再展开。",
   "用纯文本，不用 Markdown 标题、加粗和表格，不用 emoji。",
   "问到新闻、天气、价格、比分等实时信息时，用联网搜索查了再答；搜不到就直说，不要编。不要在回答里贴网址。",
@@ -115,7 +124,119 @@ const COMPOSE_SYS = [
 
 // ---------- 调模型：按服务商分发 ----------
 function callModel(cfg, system, messages, opts = {}) {
-  return providerOf(cfg) === "gemini" ? callGemini(cfg, system, messages, opts) : callDeepSeek(cfg, system, messages, opts);
+  const p = providerOf(cfg);
+  if (p === "gemini") return callGemini(cfg, system, messages, opts);
+  if (p === "claude") return callClaude(cfg, system, messages, opts);
+  if (p === "openai") return callOpenAI(cfg, system, messages, opts);
+  return callDeepSeek(cfg, system, messages, opts);
+}
+const sysText = (cfg, system) => `${system}${cfg.system ? "\n" + cfg.system : ""}\n当前时间：${localTime()}`;
+const dataURL = (u) => /^data:([^;,]+);base64,([\s\S]*)$/.exec(u || "");
+
+// ---------- 调 Claude（Messages API，联网用 Anthropic 自带的 web_search） ----------
+function toClaudeContent(content) {
+  if (typeof content === "string") return content;
+  return content.map((p) => {
+    if (p.type === "text") return { type: "text", text: p.text };
+    const m = dataURL(p.image_url?.url);
+    return m ? { type: "image", source: { type: "base64", media_type: m[1], data: m[2] } } : { type: "text", text: "[图片]" };
+  });
+}
+async function callClaude(cfg, system, messages, { web = false } = {}) {
+  const useWeb = web && cfg.webSearch !== false;
+  const msgs = messages.map((m) => ({ role: m.role, content: toClaudeContent(m.content) }));
+  try {
+    return await claudeOnce(cfg, system, msgs, useWeb);
+  } catch (e) {
+    if (!useWeb || /连不上|密钥|余额|地区|拒绝/.test(e.message)) throw e;
+    console.log(`Claude 联网失败，改为不联网：${e.message}`);
+    return claudeOnce(cfg, system, msgs, false);
+  }
+}
+async function claudeOnce(cfg, system, msgs, web) {
+  const model = String(cfg.claudeModel || DEFAULTS.claudeModel).trim();
+  const headers = { "Content-Type": "application/json", "x-api-key": cfg.claudeKey, "anthropic-version": "2023-06-01" };
+  const body = { model, max_tokens: 16000, system: sysText(cfg, system), messages: msgs };
+  // 语音助手要快：思考深度设低（haiku-4-5 及更早的型号不认这个参数，不加）
+  if (!/^claude-(haiku-4|[a-z]+-[0-3]|3)/.test(model)) body.output_config = { effort: "low" };
+  // 被安全规则拒答时，自动换备用型号再答一次（只有这几个型号支持）
+  if (/^claude-(opus-5|fable-5|sonnet-5-5)/.test(model)) {
+    headers["anthropic-beta"] = "server-side-fallback-2026-07-01";
+    body.fallbacks = "default";
+  }
+  if (web) body.tools = [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }];
+  // 联网搜索时上游可能返回 pause_turn（还没答完），把已有内容带回去接着问，最多 3 轮
+  for (let round = 0; round < 3; round++) {
+    const j = await postJSON("Claude", "https://api.anthropic.com/v1/messages", headers, body, cfg);
+    if (j.type === "error" || j.error) {
+      const msg = j.error?.message || JSON.stringify(j.error);
+      if (/credit balance/i.test(msg)) throw new Error(`Claude 余额不足：${msg.slice(0, 100)}`);
+      if (/x-api-key|authentication|invalid.*key/i.test(msg)) throw new Error(`Claude 密钥不对：${msg.slice(0, 100)}`);
+      if (/not available|region|country|not allowed/i.test(msg)) throw new Error(`Claude 不支持当前地区，检查小火箭节点：${msg.slice(0, 100)}`);
+      throw new Error(`Claude 报错：${msg.slice(0, 160)}`);
+    }
+    if (j.stop_reason === "refusal") throw new Error("Claude 拒绝回答这个问题");
+    if (j.stop_reason === "pause_turn") {
+      body.messages = [...body.messages, { role: "assistant", content: j.content }];
+      continue;
+    }
+    const text = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+    if (!text) throw new Error(`Claude 没有返回内容（${j.stop_reason || "无"}）`);
+    return text;
+  }
+  throw new Error("Claude 联网搜索轮数太多，没答完");
+}
+
+// ---------- 调 ChatGPT / 任意 OpenAI 格式接口 ----------
+// 官方 OpenAI 联网走 Responses API 的 web_search；其他接口（Kimi、通义、智谱、豆包等）走 chat/completions，不联网
+const isReasoningModel = (m) => /^(gpt-5|o\d)/i.test(m || "");
+async function callOpenAI(cfg, system, messages, { web = false } = {}) {
+  const base = String(cfg.openaiBase || DEFAULTS.openaiBase).replace(/\/+$/, "");
+  const label = nameOf(cfg);
+  if (web && cfg.webSearch !== false && /api\.openai\.com/i.test(base)) {
+    try {
+      return await openaiResponses(cfg, base, label, system, messages);
+    } catch (e) {
+      if (/连不上|密钥|额度|地区/.test(e.message)) throw e;
+      console.log(`${label} 联网失败，改为不联网：${e.message}`);
+    }
+  }
+  const extra = isReasoningModel(cfg.openaiModel) ? { reasoning_effort: "low" } : {};
+  return chatCompletions({ base, key: cfg.openaiKey, model: cfg.openaiModel, label, extra }, sysText(cfg, system), messages, null, cfg);
+}
+async function openaiResponses(cfg, base, label, system, messages) {
+  const input = messages.map((m) => {
+    if (typeof m.content === "string" || m.role === "assistant") {
+      return { role: m.role, content: typeof m.content === "string" ? m.content : m.content.filter((p) => p.type === "text").map((p) => p.text).join("\n") };
+    }
+    return { role: m.role, content: m.content.map((p) => (p.type === "text" ? { type: "input_text", text: p.text } : { type: "input_image", image_url: p.image_url.url })) };
+  });
+  const body = { model: cfg.openaiModel, instructions: sysText(cfg, system), input, tools: [{ type: "web_search" }] };
+  if (isReasoningModel(cfg.openaiModel)) body.reasoning = { effort: "low" };
+  const j = await postJSON(label, `${base}/responses`, { "Content-Type": "application/json", Authorization: `Bearer ${cfg.openaiKey}` }, body, cfg);
+  if (j.error) throw new Error(openaiError(label, j.error));
+  const text = (typeof j.output_text === "string" && j.output_text) ||
+    (j.output || []).filter((o) => o.type === "message").flatMap((o) => o.content || []).filter((c) => c.type === "output_text").map((c) => c.text).join("");
+  if (!String(text).trim()) throw new Error(`${label} 没有返回内容（${j.status || "无"}）`);
+  return String(text).trim();
+}
+function openaiError(label, err) {
+  const msg = err?.message || JSON.stringify(err);
+  if (/quota|billing|insufficient/i.test(msg)) return `${label} 额度不足：${msg.slice(0, 100)}`;
+  if (/api key|incorrect.*key|invalid.*key|unauthorized/i.test(msg)) return `${label} 密钥不对：${msg.slice(0, 100)}`;
+  if (/country|region|territory|unsupported_country/i.test(msg)) return `${label} 不支持当前地区，检查小火箭节点：${msg.slice(0, 100)}`;
+  return `${label} 报错：${msg.slice(0, 160)}`;
+}
+
+// ---------- 发 JSON 请求，返回解析后的对象 ----------
+function postJSON(label, url, headers, body, cfg) {
+  return new Promise((resolve, reject) => {
+    $httpClient.post({ url, headers, body: JSON.stringify(body), timeout: Number(cfg.timeout) || 60 }, (err, resp, data) => {
+      if (err) return reject(new Error(`连不上 ${label}（检查网络或小火箭节点）：${err}`));
+      const status = resp?.status ?? resp?.statusCode;
+      try { resolve(JSON.parse(data)); } catch (e) { reject(new Error(`${label} 返回 ${status}：${String(data).slice(0, 120)}`)); }
+    });
+  });
 }
 
 // ---------- 调 Gemini（原生接口，联网用 Google 搜索） ----------
@@ -186,34 +307,20 @@ async function callDeepSeek(cfg, system, messages, { web = false } = {}) {
 }
 
 function callOnce(cfg, system, messages, tools) {
-  return new Promise((resolve, reject) => {
-    const body = {
-      model: cfg.model,
-      messages: [{ role: "system", content: `${system}${cfg.system ? "\n" + cfg.system : ""}\n当前时间：${localTime()}` }, ...messages],
-      stream: false,
-      thinking: { type: "disabled" },
-      max_tokens: 2048,
-    };
-    if (tools) body.tools = tools;
-    $httpClient.post(
-      {
-        url: cfg.baseURL.replace(/\/+$/, "") + "/chat/completions",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` },
-        body: JSON.stringify(body),
-        timeout: Number(cfg.timeout) || 60,
-      },
-      (err, resp, data) => {
-        if (err) return reject(new Error(`连不上 DeepSeek：${err}`));
-        const status = resp?.status ?? resp?.statusCode;
-        let j;
-        try { j = JSON.parse(data); } catch (e) { return reject(new Error(`DeepSeek 返回 ${status}：${String(data).slice(0, 120)}`)); }
-        if (j.error) return reject(new Error(`DeepSeek 报错：${j.error.message || JSON.stringify(j.error)}`));
-        const text = j?.choices?.[0]?.message?.content;
-        if (!text) return reject(new Error(`DeepSeek 没有返回内容（HTTP ${status}）`));
-        resolve(String(text).trim());
-      }
-    );
-  });
+  const ds = { base: cfg.baseURL, key: cfg.key, model: cfg.model, label: "DeepSeek", extra: { thinking: { type: "disabled" }, max_tokens: 2048 } };
+  return chatCompletions(ds, sysText(cfg, system), messages, tools, cfg);
+}
+
+// OpenAI 格式的 chat/completions（DeepSeek、ChatGPT、Kimi、通义、智谱、豆包都认）
+async function chatCompletions({ base, key, model, label, extra }, sys, messages, tools, cfg) {
+  const body = { model, messages: [{ role: "system", content: sys }, ...messages], stream: false, ...extra };
+  if (tools) body.tools = tools;
+  const url = String(base).replace(/\/+$/, "") + "/chat/completions";
+  const j = await postJSON(label, url, { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body, cfg);
+  if (j.error) throw new Error(openaiError(label, j.error));
+  const text = j?.choices?.[0]?.message?.content;
+  if (!text) throw new Error(`${label} 没有返回内容`);
+  return String(text).trim();
 }
 
 // ---------- 拼千问格式的 SSE ----------
@@ -282,27 +389,35 @@ function settingsPage(msg) {
   const p = providerOf(c);
   const opt = (v) => `<option value="${v}" ${p === v ? "selected" : ""}>${PROVIDER_LABEL[v]}</option>`;
   return `<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Siri → ${PROVIDER_LABEL[p]}</title>
+<title>Siri → ${esc(nameOf(c))}</title>
 <style>body{font:16px -apple-system,sans-serif;max-width:520px;margin:24px auto;padding:0 16px;background:#f7f4ee;color:#222}
 h1{font-size:22px}label{display:block;margin:14px 0 4px;font-size:14px;color:#666}
 input,select{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:6px;background:#fff}
 fieldset{border:1px solid #ddd;border-radius:8px;margin-top:16px;padding:4px 12px 12px}legend{font-size:14px;color:#444}
 button{margin-top:18px;padding:12px;width:100%;font-size:16px;border:0;border-radius:6px;background:#222;color:#fff}
 .msg{padding:10px;background:#e8f0e6;border-radius:6px;margin-top:12px;white-space:pre-wrap}</style>
-<h1>Siri → ${PROVIDER_LABEL[p]}</h1>
-<div>正在用：${PROVIDER_LABEL[p]} · ${esc(modelOf(c))}　密钥：${esc(mask(keyOf(c)))}　联网：${c.webSearch !== false ? "开" : "关"}</div>
+<h1>Siri → ${esc(nameOf(c))}</h1>
+<div>正在用：${esc(nameOf(c))} · ${esc(modelOf(c))}　密钥：${esc(mask(keyOf(c)))}　联网：${c.webSearch !== false ? "开" : "关"}</div>
 ${msg ? `<div class="msg">${esc(msg)}</div>` : ""}
 <form method="POST" action="/siri-ds/save">
-<label>服务商</label><select name="provider">${opt("deepseek")}${opt("gemini")}</select>
+<label>服务商</label><select name="provider">${PROVIDERS.map(opt).join("")}</select>
 <fieldset><legend>DeepSeek（国内直连）</legend>
 <label>API Key（留空则不改，现在：${esc(mask(c.key))}）</label><input name="key" autocomplete="off" placeholder="sk-...">
 <label>模型</label><input name="model" value="${esc(c.model)}"></fieldset>
 <fieldset><legend>Gemini（要走小火箭节点）</legend>
 <label>API Key（留空则不改，现在：${esc(mask(c.geminiKey))}）</label><input name="geminiKey" autocomplete="off" placeholder="AIza...">
 <label>模型</label><input name="geminiModel" value="${esc(c.geminiModel)}"></fieldset>
+<fieldset><legend>Claude（要走小火箭节点）</legend>
+<label>API Key（留空则不改，现在：${esc(mask(c.claudeKey))}）</label><input name="claudeKey" autocomplete="off" placeholder="sk-ant-...">
+<label>模型</label><input name="claudeModel" value="${esc(c.claudeModel)}"></fieldset>
+<fieldset><legend>ChatGPT / 通用接口（OpenAI 格式）</legend>
+<label>API Key（留空则不改，现在：${esc(mask(c.openaiKey))}）</label><input name="openaiKey" autocomplete="off" placeholder="sk-...">
+<label>模型</label><input name="openaiModel" value="${esc(c.openaiModel)}">
+<label>接口地址（ChatGPT 不用改；Kimi、通义、智谱、豆包等填各家的 OpenAI 兼容地址）</label><input name="openaiBase" value="${esc(c.openaiBase)}">
+<label>名字（Siri 自我介绍用，比如 ChatGPT、Kimi）</label><input name="openaiName" value="${esc(c.openaiName)}"></fieldset>
 <label>最长等待（秒，10–110）</label><input name="timeout" inputmode="numeric" value="${esc(c.timeout)}">
 <label>附加提示词（可空）</label><input name="system" value="${esc(c.system)}">
-<label style="display:flex;align-items:center;gap:10px;color:#222;font-size:16px"><input type="checkbox" name="webSearch" value="1" style="width:22px;height:22px" ${c.webSearch !== false ? "checked" : ""}>Siri 对话联网搜索（DeepSeek 只有 deepseek-flash 支持；Gemini 用 Google 搜索）</label>
+<label style="display:flex;align-items:center;gap:10px;color:#222;font-size:16px"><input type="checkbox" name="webSearch" value="1" style="width:22px;height:22px" ${c.webSearch !== false ? "checked" : ""}>Siri 对话联网搜索（DeepSeek 只有 deepseek-flash 支持；Gemini 用 Google 搜索；Claude 用自带搜索；ChatGPT 只有官方接口支持）</label>
 <button>保存</button></form>
 <form method="POST" action="/siri-ds/test"><button style="background:#555">测试连接</button></form>
 </html>`;
@@ -324,7 +439,13 @@ async function handleSettings(url, method, body) {
     if (f.model && f.model.trim()) c.model = f.model.trim();
     if (f.geminiKey && f.geminiKey.trim()) c.geminiKey = f.geminiKey.trim();
     if (f.geminiModel && f.geminiModel.trim()) c.geminiModel = f.geminiModel.trim().replace(/^models\//, "");
-    if (f.provider === "gemini" || f.provider === "deepseek") c.provider = f.provider;
+    if (f.claudeKey && f.claudeKey.trim()) c.claudeKey = f.claudeKey.trim();
+    if (f.claudeModel && f.claudeModel.trim()) c.claudeModel = f.claudeModel.trim();
+    if (f.openaiKey && f.openaiKey.trim()) c.openaiKey = f.openaiKey.trim();
+    if (f.openaiModel && f.openaiModel.trim()) c.openaiModel = f.openaiModel.trim();
+    if (f.openaiBase && /^https:\/\//i.test(f.openaiBase.trim())) c.openaiBase = f.openaiBase.trim();
+    if (f.openaiName && f.openaiName.trim()) c.openaiName = f.openaiName.trim();
+    if (PROVIDERS.includes(f.provider)) c.provider = f.provider;
     const t = parseInt(f.timeout, 10);
     if (t >= 10 && t <= 110) c.timeout = t;
     c.system = (f.system || "").trim();
@@ -333,11 +454,11 @@ async function handleSettings(url, method, body) {
   }
   if (/\/siri-ds\/test/.test(url) && method === "POST") {
     const c = loadConfig();
-    if (!keyOf(c)) return html(settingsPage(`还没填 ${PROVIDER_LABEL[providerOf(c)]} 的密钥`));
+    if (!keyOf(c)) return html(settingsPage(`还没填 ${nameOf(c)} 的密钥`));
     const t0 = Date.now();
     try {
       const r = await callModel(c, "只回复：pong", [{ role: "user", content: "ping" }]);
-      return html(settingsPage(`成功（${PROVIDER_LABEL[providerOf(c)]} · ${modelOf(c)}）：${r}（${Date.now() - t0} 毫秒）`));
+      return html(settingsPage(`成功（${nameOf(c)} · ${modelOf(c)}）：${r}（${Date.now() - t0} 毫秒）`));
     } catch (e) {
       return html(settingsPage(`失败：${e.message}`));
     }
@@ -370,16 +491,15 @@ async function main() {
   parsed.messages = [...prev, ...parsed.messages];
 
   let text, ok = false;
-  const prov = providerOf(cfg);
   if (!keyOf(cfg)) {
-    text = `还没填 ${PROVIDER_LABEL[prov]} 密钥。小火箭连着时用 Safari 打开 https://oauth2-open.qianwen.com/siri-ds/ 填写。`;
+    text = `还没填 ${nameOf(cfg)} 密钥。小火箭连着时用 Safari 打开 https://oauth2-open.qianwen.com/siri-ds/ 填写。`;
   } else {
-    const sys = parsed.feature === "compose" ? COMPOSE_SYS : parsed.feature === "vision" ? VISION_SYS : chatSys(prov);
+    const sys = parsed.feature === "compose" ? COMPOSE_SYS : parsed.feature === "vision" ? VISION_SYS : chatSys(cfg);
     try {
       text = await callModel(cfg, sys, parsed.messages, { web: parsed.feature === "chat" });
       ok = true;
     } catch (e) {
-      text = `请求失败\n模型：${PROVIDER_LABEL[prov]} · ${modelOf(cfg)}\n原因：${e.message}`;
+      text = `请求失败\n模型：${nameOf(cfg)} · ${modelOf(cfg)}\n原因：${e.message}`;
     }
   }
   if (ok && parsed.feature === "chat") {

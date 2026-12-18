@@ -57,6 +57,21 @@ const ctx = {
         } else setTimeout(() => cb(null, { status: 200 }, JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "思考中", thought: true }, { text: fakeAnswer }] }, finishReason: "STOP" }] })), 5);
         return;
       }
+      if (/api\.anthropic\.com/.test(opt.url)) {
+        calls.push({ url: opt.url, body: JSON.parse(opt.body), headers: opt.headers });
+        const n = calls.filter((c) => /anthropic/.test(c.url)).length;
+        // 第一轮模拟联网时的 pause_turn，第二轮给答案（检查脚本会接着问）
+        const paused = process.env.MOCK_PAUSE && n === 1;
+        setTimeout(() => cb(null, { status: 200 }, JSON.stringify(paused
+          ? { type: "message", role: "assistant", content: [{ type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "x" } }], stop_reason: "pause_turn" }
+          : { type: "message", role: "assistant", content: [{ type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "x" } }, { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: [] }, { type: "text", text: fakeAnswer }], stop_reason: "end_turn" })), 5);
+        return;
+      }
+      if (/\/responses$/.test(opt.url)) {
+        calls.push({ url: opt.url, body: JSON.parse(opt.body), headers: opt.headers });
+        setTimeout(() => cb(null, { status: 200 }, JSON.stringify({ status: "completed", output: [{ type: "web_search_call", status: "completed" }, { type: "message", role: "assistant", content: [{ type: "output_text", text: fakeAnswer, annotations: [] }] }] })), 5);
+        return;
+      }
       if (process.env.REAL_KEY) {
         calls.push({ url: opt.url, body: JSON.parse(opt.body) });
         const h = { ...opt.headers, Authorization: `Bearer ${process.env.REAL_KEY}` };
@@ -70,7 +85,7 @@ const ctx = {
     get: (opt, cb) => cb("no get in test"),
   },
   $done: (r) => {
-    const out = { request_to_deepseek: calls.map((c) => (c.body.contents ? { url: c.url, tools: c.body.tools, system: c.body.systemInstruction.parts[0].text.slice(0, 60), contents: c.body.contents } : { url: c.url, model: c.body.model, tools: c.body.tools, messages: c.body.messages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.slice(0, 80) : m.content })) })), response: r?.response ? { status: r.response.status, headers: r.response.headers, body: r.response.body } : r };
+    const out = { request_to_deepseek: calls.map((c) => (c.body.contents ? { url: c.url, tools: c.body.tools, system: c.body.systemInstruction.parts[0].text.slice(0, 60), contents: c.body.contents } : { url: c.url, model: c.body.model, tools: c.body.tools, extra: { effort: c.body.output_config, fallbacks: c.body.fallbacks, reasoning: c.body.reasoning || c.body.reasoning_effort, max_tokens: c.body.max_tokens, thinking: c.body.thinking, beta: c.headers?.["anthropic-beta"] }, system: String(c.body.system || c.body.instructions || "").slice(0, 60), messages: (c.body.messages || c.body.input).map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.slice(0, 80) : m.content })) })), response: r?.response ? { status: r.response.status, headers: r.response.headers, body: r.response.body } : r };
     if (SF) fs.writeFileSync(SF, JSON.stringify(store));
     process.stdout.write(JSON.stringify(out, null, 1));
     process.exit(0);

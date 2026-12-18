@@ -1,5 +1,5 @@
-#!name=Siri → DeepSeek（自用）
-#!desc=把国行 Siri 发给千问的请求在本机截下，改问 DeepSeek 或 Gemini。设置页：Safari 打开 https://oauth2-open.qianwen.com/siri-ds/
+#!name=Siri → DeepSeek / Gemini / Claude / ChatGPT
+#!desc=把国行 Siri 发给千问的请求在本机截下，改问 DeepSeek、Gemini、Claude、ChatGPT 或任意 OpenAI 格式接口。设置页：Safari 打开 https://oauth2-open.qianwen.com/siri-ds/
 #!system=ios
 
 [Script]

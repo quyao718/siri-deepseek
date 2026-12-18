@@ -1,14 +1,14 @@
-# Siri → DeepSeek / Gemini（国行 iPhone）
+# Siri → DeepSeek / Gemini / Claude / ChatGPT（国行 iPhone）
 
-国行 iPhone 升级 iOS 27.3 后，Apple 智能接的是千问。这个仓库是一个小火箭（Shadowrocket）模块：把 Siri 发给千问的请求在手机上截下来，改问你自己的 DeepSeek 或 Gemini，再按千问的格式把答案还给 Siri。Siri 的用法、卡片界面都不变。
+国行 iPhone 升级 iOS 27.3 后，Apple 智能接的是千问。这个仓库是一个小火箭（Shadowrocket）模块：把 Siri 发给千问的请求在手机上截下来，改问你自己选的模型（DeepSeek、Gemini、Claude、ChatGPT，或 Kimi、通义、智谱、豆包等任何 OpenAI 格式的接口），再按千问的格式把答案还给 Siri。Siri 的用法、卡片界面都不变。
 
 - 只有一个脚本文件 `siri-deepseek.js`，没有第三方代码在手机上跑。
 - 三个入口都会换：Siri 对话、写作工具「撰写」、视觉智能。
-- Siri 对话默认联网：DeepSeek 用自带搜索（只有 `deepseek-flash` 支持），Gemini 用 Google 搜索。
+- Siri 对话默认联网：DeepSeek 用自带搜索（只有 `deepseek-flash` 支持），Gemini 用 Google 搜索，Claude 用自带的网页搜索，ChatGPT 只有官方接口能联网（Kimi 等通用接口不联网）。
 - 追问时会带上前文（只存在手机本地，保留 1 小时）。
 - 不支持画图。
 
-已在真 iPhone（国行，iOS 27.3）上实测：DeepSeek、Gemini 两家都能测通，Siri 能正常显示回答。
+已在真 iPhone（国行，iOS 27.3）上实测：DeepSeek、Gemini 两家都能测通，Siri 能正常显示回答。Claude 和 ChatGPT / 通用接口是后加的，只在电脑上的模拟环境测过，还没在真机上用真 Key 跑过。
 
 ## 需要准备
 
@@ -17,6 +17,9 @@
 3. **一个模型的 API Key**（二选一，以后可以在设置页随时切换）：
    - DeepSeek：在 DeepSeek 开放平台（platform.deepseek.com）创建 API Key 并充值。国内直连，不用走节点。
    - Gemini：在 Google AI Studio（aistudio.google.com）创建 API Key，所在项目要绑结算账号。需要小火箭走海外节点。订阅了 Google AI Pro 的，每月送的 Google Cloud 额度可以抵 Gemini API 费用。
+   - Claude：在 Claude 开放平台（platform.claude.com）创建 API Key 并充值。需要小火箭走海外节点。默认模型 `claude-opus-5-5`，思考深度设成了低，回答更快。
+   - ChatGPT：在 OpenAI 开放平台（platform.openai.com）创建 API Key 并充值。需要小火箭走海外节点。默认模型 `gpt-5-mini`，可在设置页改。
+   - 其他 OpenAI 格式的接口（Kimi、通义、智谱、豆包等）：选「ChatGPT / 通用接口」，把「接口地址」改成那家的 OpenAI 兼容地址、填那家的 Key 和模型名、「名字」填它的名字。国内的一般能直连。
 
 ## 安装（三步）
 
@@ -40,7 +43,7 @@ https://raw.githubusercontent.com/quyao718/siri-deepseek/main/siri-deepseek.sgmo
 
 1. 打开小火箭连接。
 2. 用 Safari 打开 `https://oauth2-open.qianwen.com/siri-ds/`（脚本自带的设置页，小火箭连着时才打得开）。
-3. 选服务商（DeepSeek 或 Gemini），填 Key；模型默认 `deepseek-flash` / `gemini-flash-latest`，一般不用改。
+3. 选服务商，在对应那一栏填 Key；模型一般不用改（用 Kimi 等通用接口时，接口地址、模型名、名字都要填）。
 4. 先点「保存」，再点「测试连接」，看到「成功……pong」就好了。
 
 然后对 Siri 说「问千问……」试一下，比如「问千问你是什么模型」。
@@ -61,7 +64,7 @@ https://raw.githubusercontent.com/quyao718/siri-deepseek/main/siri-deepseek.sgmo
 - 先确认机型和系统符合「需要准备」第 1 条；不符合就直接告诉用户用不了。
 - 第二步最后的「证书信任设置」开关必须打开，否则设置页打不开，Siri 也不会走脚本。
 - 设置页打不开时，依次确认：小火箭已连接、模块已启用、HTTPS 解密已打开、证书已信任。
-- 测试连接失败时，看页面上「失败：」后面的原因。常见的是 Key 填错、余额不足、Gemini 没走海外节点或项目没绑结算账号。
+- 测试连接失败时，看页面上「失败：」后面的原因。常见的是 Key 填错、余额不足、Gemini / Claude / ChatGPT 没走海外节点（报「不支持当前地区」也是这个原因）、Gemini 项目没绑结算账号。
 - 模块更新后小火箭可能还在用旧脚本：在模块列表里左滑这一行点「更新」。
 - 不要让用户把 Key 发给你，Key 只填在手机的设置页里。
 
